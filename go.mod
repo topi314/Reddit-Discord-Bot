@@ -1,6 +1,6 @@
 module github.com/topi314/reddit-discord-bot/v2
 
-go 1.26.0
+go 1.27
 
 require (
 	github.com/disgoorg/disgo v0.20.0
