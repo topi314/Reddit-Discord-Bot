@@ -10,9 +10,10 @@ import (
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/events"
 	"github.com/disgoorg/disgo/rest"
-	"github.com/disgoorg/json"
 	"github.com/disgoorg/omit"
 	"github.com/disgoorg/snowflake/v2"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 var typeChoices = []discord.ApplicationCommandOptionChoiceString{
@@ -248,25 +249,16 @@ func (b *Bot) OnSubredditAdd(data discord.SlashCommandInteractionData, event *ev
 
 	ok, err := b.db.HasSubscriptionByGuildSubreddit(*event.GuildID(), subreddit)
 	if err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "Failed to check if you are already subscribed to this subreddit: " + err.Error(),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage("Failed to check if you are already subscribed to this subreddit: " + err.Error()))
 		return
 	}
 	if ok {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: fmt.Sprintf("You are already subscribed to `r/%s`", subreddit),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage(fmt.Sprintf("You are already subscribed to `r/%s`", subreddit)))
 		return
 	}
 
 	if err = b.reddit.CheckSubreddit(subreddit); err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "Invalid subreddit: " + err.Error(),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage("Invalid subreddit: " + err.Error()))
 		return
 	}
 
@@ -283,15 +275,14 @@ func (b *Bot) OnSubredditAdd(data discord.SlashCommandInteractionData, event *ev
 			LinkButton:  linkButton,
 			Interaction: event.ApplicationCommandInteraction,
 		}
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: fmt.Sprintf("Click the button to add a webhook for the subreddit `%s`", subreddit),
-			Components: []discord.LayoutComponent{
+		_ = event.CreateMessage(discord.NewMessageCreateV2(
+			discord.NewContainer(
+				discord.NewTextDisplay(fmt.Sprintf("Click the button to add a webhook for %s", formatSubreddit(subreddit, true))),
 				discord.NewActionRow(
 					discord.NewLinkButton("Add Webhook", url),
 				),
-			},
-			Flags: discord.MessageFlagEphemeral,
-		})
+			).WithAccentColor(redditColor),
+		).WithEphemeral(true))
 		return
 	}
 
@@ -300,22 +291,14 @@ func (b *Bot) OnSubredditAdd(data discord.SlashCommandInteractionData, event *ev
 		Avatar: discord.NewIconRaw(discord.IconTypePNG, b.redditIcon),
 	})
 	if err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: fmt.Sprintf("failed to create webhook: %s", err),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage(fmt.Sprintf("failed to create webhook: %s", err)))
 		return
 	}
 
-	if _, err = b.Client.Rest.CreateWebhookMessage(webhook.ID(), webhook.Token, discord.WebhookMessageCreate{
-		Content: fmt.Sprintf("Added subscription for %s", formatSubreddit(subreddit, false)),
-	}, rest.CreateWebhookMessageParams{
+	if _, err = b.Client.Rest.CreateWebhookMessage(webhook.ID(), webhook.Token, webhookInfoMessage(fmt.Sprintf("Added subscription for %s", formatSubreddit(subreddit, true))), rest.CreateWebhookMessageParams{
 		Wait: true,
 	}); err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "Failed to send test message to webhook: " + err.Error(),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage("Failed to send test message to webhook: " + err.Error()))
 		return
 	}
 
@@ -329,16 +312,11 @@ func (b *Bot) OnSubredditAdd(data discord.SlashCommandInteractionData, event *ev
 		WebhookToken: webhook.Token,
 		LinkButton:   linkButton,
 	}); err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "Failed to save subscription to the database: " + err.Error(),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage("Failed to save subscription to the database: " + err.Error()))
 		return
 	}
 
-	_ = event.CreateMessage(discord.MessageCreate{
-		Content: fmt.Sprintf("Subscribed to %s)", formatSubreddit(subreddit, false)),
-	})
+	_ = event.CreateMessage(infoMessage(false, fmt.Sprintf("Subscribed to %s", formatSubreddit(subreddit, true))))
 }
 
 func (b *Bot) OnSubredditUpdate(data discord.SlashCommandInteractionData, event *events.ApplicationCommandInteractionCreate) {
@@ -351,17 +329,11 @@ func (b *Bot) OnSubredditUpdate(data discord.SlashCommandInteractionData, event 
 
 	sub, err := b.db.GetSubscriptionsByGuildSubreddit(*event.GuildID(), subreddit)
 	if errors.Is(err, ErrSubscriptionNotFound) {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: fmt.Sprintf("You are not subscribed to r/%s", subreddit),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage(fmt.Sprintf("You are not subscribed to r/%s", subreddit)))
 		return
 	}
 	if err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "Failed to get subscription from the database: " + err.Error(),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage("Failed to get subscription from the database: " + err.Error()))
 		return
 	}
 
@@ -382,44 +354,29 @@ func (b *Bot) OnSubredditUpdate(data discord.SlashCommandInteractionData, event 
 	}
 
 	if err = b.db.UpdateSubscription(sub.WebhookID, postType, formatType, roleID, proxy, linkButton); err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "Failed to update subscription: " + err.Error(),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage("Failed to update subscription: " + err.Error()))
 		return
 	}
 
-	_ = event.CreateMessage(discord.MessageCreate{
-		Content: fmt.Sprintf("Updated subscription for %s", formatSubreddit(subreddit, false)),
-		Flags:   discord.MessageFlagEphemeral,
-	})
+	_ = event.CreateMessage(infoMessage(true, fmt.Sprintf("Updated subscription for %s", formatSubreddit(subreddit, true))))
 }
 
 func (b *Bot) OnSubredditRemove(data discord.SlashCommandInteractionData, event *events.ApplicationCommandInteractionCreate) {
 	subreddit := data.String("subreddit")
 
 	if err := b.RemoveSubscriptionByGuildSubreddit(*event.GuildID(), subreddit, fmt.Sprintf("Removed subreddit %s by %s", subreddit, event.User().Tag())); err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: fmt.Sprintf("Something went wrong: %s", err),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage(fmt.Sprintf("Something went wrong: %s", err)))
 		return
 	}
 
-	_ = event.CreateMessage(discord.MessageCreate{
-		Content: fmt.Sprintf("Removed subreddit %s", subreddit),
-		Flags:   discord.MessageFlagEphemeral,
-	})
+	_ = event.CreateMessage(infoMessage(true, fmt.Sprintf("Removed subscription for %s", formatSubreddit(subreddit, true))))
 }
 
 func (b *Bot) OnSubredditTest(data discord.SlashCommandInteractionData, event *events.ApplicationCommandInteractionCreate) {
 	target := data.String("subreddit")
 	subreddit, postID, err := ParseSubredditOrPostTarget(target)
 	if err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "Invalid subreddit target: " + err.Error(),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage("Invalid subreddit target: " + err.Error()))
 		return
 	}
 
@@ -428,7 +385,7 @@ func (b *Bot) OnSubredditTest(data discord.SlashCommandInteractionData, event *e
 	sub := &Subscription{
 		Subreddit:  subreddit,
 		Type:       "new",
-		FormatType: FormatTypeEmbed,
+		FormatType: FormatTypeComponents,
 		GuildID:    *event.GuildID(),
 		LinkButton: true,
 	}
@@ -456,10 +413,7 @@ func (b *Bot) OnSubredditTest(data discord.SlashCommandInteractionData, event *e
 		post, err = b.reddit.GetLatestPost(sub.Subreddit, sub.Type)
 	}
 	if err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "Failed to fetch latest post from Reddit: " + err.Error(),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage("Failed to fetch latest post from Reddit: " + err.Error()))
 		return
 	}
 	if post == nil {
@@ -467,19 +421,13 @@ func (b *Bot) OnSubredditTest(data discord.SlashCommandInteractionData, event *e
 		if postID != "" {
 			message = fmt.Sprintf("Post not found: `%s`", postID)
 		}
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: message,
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage(message))
 		return
 	}
 
 	preview, err := b.buildPostMessageCreate(*sub, *post)
 	if err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "Failed to format test post: " + err.Error(),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage("Failed to format test post: " + err.Error()))
 		return
 	}
 
@@ -506,26 +454,20 @@ func (b *Bot) OnSubredditList(data discord.SlashCommandInteractionData, event *e
 		subs, err = b.db.GetSubscriptionsByGuild(*event.GuildID())
 	}
 	if err != nil {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: fmt.Sprintf("Something went wrong: %s", err),
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(errorMessage(fmt.Sprintf("Something went wrong: %s", err)))
 		return
 	}
 
 	if len(subs) == 0 {
-		_ = event.CreateMessage(discord.MessageCreate{
-			Content: "You don't have any subscriptions",
-			Flags:   discord.MessageFlagEphemeral,
-		})
+		_ = event.CreateMessage(infoMessage(true, "You don't have any subscriptions"))
 		return
 	}
 
-	content := fmt.Sprintf("# Subscriptions(%d):\n", len(subs))
+	lines := make([]string, 0, len(subs))
 	for _, sub := range subs {
 		role := "`none`"
 		if sub.RoleID != 0 {
-			role = fmt.Sprintf("<@%s>", sub.RoleID)
+			role = discord.RoleMention(sub.RoleID)
 		}
 		proxy := "`none`"
 		if sub.RedditProxy != "" {
@@ -535,21 +477,39 @@ func (b *Bot) OnSubredditList(data discord.SlashCommandInteractionData, event *e
 		if !sub.LinkButton {
 			linkButton = "disabled"
 		}
-		content += fmt.Sprintf("- %s - type: `%s` - format: `%s` - role: %s - proxy: %s - link-button: `%s`\n", formatSubreddit(sub.Subreddit, true), strings.Title(sub.Type), sub.FormatType.Name(), role, proxy, linkButton)
+		lines = append(lines, fmt.Sprintf("**%s** in %s\n-# type: `%s` · format: `%s` · role: %s · proxy: %s · link button: `%s`",
+			formatSubreddit(sub.Subreddit, true),
+			discord.ChannelMention(sub.ChannelID),
+			cases.Title(language.Und).String(sub.Type),
+			sub.FormatType.Name(),
+			role,
+			proxy,
+			linkButton,
+		))
 	}
 
-	_ = event.CreateMessage(discord.MessageCreate{
-		Content:         content,
-		Flags:           discord.MessageFlagEphemeral,
-		AllowedMentions: &discord.AllowedMentions{},
-	})
+	header := fmt.Sprintf("## Subscriptions (%d)", len(subs))
+	body := cutString(strings.Join(lines, "\n"), maxTextDisplayLength-len([]rune(header))-1)
+
+	_ = event.CreateMessage(discord.NewMessageCreateV2(
+		discord.NewContainer(
+			discord.NewTextDisplay(header),
+			discord.NewSmallSeparator(),
+			discord.NewTextDisplay(body),
+		).WithAccentColor(redditColor),
+	).WithEphemeral(true).WithAllowedMentions(&discord.AllowedMentions{}))
 }
 
 func (b *Bot) OnInfo(event *events.ApplicationCommandInteractionCreate) {
-	_ = event.CreateMessage(discord.MessageCreate{
-		Content: "I'm a bot that sends you reddit posts to discord.\nYou can add subreddits with `/subreddit add <subreddit>`\nYou can remove subreddits with `/subreddit remove <subreddit>`\nYou can list your subreddits with `/subreddit list`You can get help on [GitHub](https://github.com/topi314/Reddit-Discord-Bot)",
-		Flags:   discord.MessageFlagEphemeral,
-	})
+	_ = event.CreateMessage(infoMessage(true,
+		"## Reddit Bot\nI send new reddit posts to your Discord channels.",
+		"- `/reddit add <subreddit>` add a subreddit\n"+
+			"- `/reddit update <subreddit>` change how a subreddit is posted\n"+
+			"- `/reddit remove <subreddit>` remove a subreddit\n"+
+			"- `/reddit test <subreddit>` preview a post\n"+
+			"- `/reddit list` list your subreddits",
+		"-# Need help? Check out [GitHub](https://github.com/topi314/Reddit-Discord-Bot)",
+	))
 }
 
 func (b *Bot) OnDiscordCallback(w http.ResponseWriter, r *http.Request) {
@@ -565,10 +525,7 @@ func (b *Bot) OnDiscordCallback(w http.ResponseWriter, r *http.Request) {
 	defer delete(b.states, state)
 	token, err := b.discordConfig.Exchange(r.Context(), code)
 	if err != nil {
-		_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), discord.MessageUpdate{
-			Content:    json.Ptr("Error while exchanging code: " + err.Error()),
-			Components: &[]discord.LayoutComponent{},
-		})
+		_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), errorUpdate("Error while exchanging code: "+err.Error()))
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -576,10 +533,7 @@ func (b *Bot) OnDiscordCallback(w http.ResponseWriter, r *http.Request) {
 	webhookRaw := token.Extra("webhook")
 	if webhookRaw == nil {
 		err = errors.New("no webhook found in token response")
-		_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), discord.MessageUpdate{
-			Content:    json.Ptr("Failed to get webhook: " + err.Error()),
-			Components: &[]discord.LayoutComponent{},
-		})
+		_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), errorUpdate("Failed to get webhook: "+err.Error()))
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -599,31 +553,21 @@ func (b *Bot) OnDiscordCallback(w http.ResponseWriter, r *http.Request) {
 		RedditProxy:  setupState.RedditProxy,
 		LinkButton:   setupState.LinkButton,
 	}); err != nil {
-		_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), discord.MessageUpdate{
-			Content:    json.Ptr("Failed to save subscription to the database: " + err.Error()),
-			Components: &[]discord.LayoutComponent{},
-		})
+		_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), errorUpdate("Failed to save subscription to the database: "+err.Error()))
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	if _, err = b.Client.Rest.CreateWebhookMessage(webhookID, webhookToken, discord.WebhookMessageCreate{
-		Content: fmt.Sprintf("Added subscription for %s", formatSubreddit(setupState.Subreddit, false)),
-	}, rest.CreateWebhookMessageParams{
+	if _, err = b.Client.Rest.CreateWebhookMessage(webhookID, webhookToken, webhookInfoMessage(fmt.Sprintf("Added subscription for %s", formatSubreddit(setupState.Subreddit, true))), rest.CreateWebhookMessageParams{
 		Wait: true,
 	}); err != nil {
-		_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), discord.MessageUpdate{
-			Content:    json.Ptr("Failed to send test message to webhook: " + err.Error()),
-			Components: &[]discord.LayoutComponent{},
-		})
+		_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), errorUpdate("Failed to send test message to webhook: "+err.Error()))
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	delete(b.states, state)
-	_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), discord.MessageUpdate{
-		Content:    json.Ptr(fmt.Sprintf("Subscribed to %s)", formatSubreddit(setupState.Subreddit, false))),
-		Components: &[]discord.LayoutComponent{},
-	})
+	_, _ = b.Client.Rest.UpdateInteractionResponse(setupState.Interaction.ApplicationID(), setupState.Interaction.Token(), infoUpdate(fmt.Sprintf("Subscribed to %s", formatSubreddit(setupState.Subreddit, true))))
 	_, _ = w.Write([]byte("success, you can close this window now"))
 }
 

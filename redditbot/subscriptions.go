@@ -52,16 +52,13 @@ func (b *Bot) AddSubscription(sub Subscription) error {
 
 func (b *Bot) RemoveSubscription(webhookID snowflake.ID, webhookToken string, err error) error {
 	if err != nil {
-		_, _ = b.Client.Rest.CreateWebhookMessage(webhookID, webhookToken, discord.WebhookMessageCreate{
-			Embeds: []discord.Embed{
-				{
-					Title:       "Error",
-					Timestamp:   json.Ptr(time.Now()),
-					Color:       redditColor,
-					Description: fmt.Sprintf("An error occurred while trying to get posts from this subreddit: %s\nRemoving this webhook" + err.Error()),
-				},
-			},
-		}, rest.CreateWebhookMessageParams{})
+		_, _ = b.Client.Rest.CreateWebhookMessage(webhookID, webhookToken, discord.NewWebhookMessageCreateV2(
+			textContainer(errorColor,
+				"### Error",
+				cutString(fmt.Sprintf("An error occurred while trying to get posts from this subreddit: %s\nRemoving this webhook.", err), 3800),
+				fmt.Sprintf("-# %s", discord.FormattedTimestampMention(time.Now().Unix(), discord.TimestampStyleLongDateTime)),
+			),
+		).WithAllowedMentions(&discord.AllowedMentions{}), rest.CreateWebhookMessageParams{})
 	}
 
 	errMessage := "unknown error"
