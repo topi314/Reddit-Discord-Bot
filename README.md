@@ -1,5 +1,7 @@
 # Reddit-Discord-Bot
 
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/topi3141)
+
 Simple webhook based bot delivering Reddit posts into your Discord Server
 
 <img src=".github/embed-preview.png" alt="embed reddit post">
